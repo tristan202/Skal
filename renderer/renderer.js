@@ -21,6 +21,10 @@ const state = {
   ping: {},          // hostId -> svarer SSH-porten?
   metricsOn: localStorage.getItem('skal.metrics') !== '0',
   alertsOn: localStorage.getItem('skal.alerts') === '1',
+  // Systembakke: begge slået til, indtil brugeren vælger andet
+  minTray: localStorage.getItem('skal.minTray') !== '0',
+  closeTray: localStorage.getItem('skal.closeTray') !== '0',
+  autoUpdate: localStorage.getItem('skal.autoUpdate') !== '0',
   snippets: [],      // [{ name, cmd, run }]
 };
 
@@ -821,10 +825,11 @@ async function editSnippets() {
 
 // ---------- Opdatering ----------
 let updateAsked = false;
-async function checkForUpdate() {
-  if (updateAsked) return;
+// manual = "Søg efter opdateringer nu": spørger også selvom automatisk tjek er slået fra
+async function checkForUpdate(manual = false) {
+  if (!manual && (updateAsked || !state.autoUpdate)) return;
   const u = await api.checkUpdate();
-  if (!u) return;
+  if (!u) { if (manual) toast(tr('upd.none')); return; }
   updateAsked = true;
   if (!await dialog({ title: tr('upd.title', { v: u.version }), sub: tr('upd.text'), ok: tr('upd.go'), cancel: tr('upd.later') })) return;
   const t = toast(tr('upd.loading', { p: 0 }), '', 0);
@@ -877,10 +882,28 @@ async function setLanguage(lang) {
   localStorage.setItem('skal.lang', I18N.lang);
   $('#lang-select').value = I18N.lang;
   await api.setLang(I18N.lang); // dialoger og fejl fra hovedprocessen
+  syncTray(); // menuteksterne i systembakken
   applyI18n();
   render();
   state.tabs.forEach((t) => t.cmd.relabel());
   if (state.editing) editorTexts();
+}
+
+// ---------- Indstillinger ----------
+function syncTray() {
+  api.traySet({ minimize: state.minTray, close: state.closeTray, show: tr('tray.show'), quit: tr('tray.quit') });
+}
+function settingsMenu() {
+  const r = $('#settings-btn').getBoundingClientRect();
+  const toggle = (k, key) => ({
+    label: `${state[k] ? '✓ ' : ' '}${tr(key)}`,
+    run: () => { state[k] = !state[k]; localStorage.setItem(`skal.${k}`, state[k] ? '1' : '0'); syncTray(); },
+  });
+  showCtx(r.left, r.top - 170, [
+    toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'), '-',
+    toggle('autoUpdate', 'set.autoUpdate'),
+    { label: ` ${tr('set.checkNow')}`, run: () => checkForUpdate(true) },
+  ]);
 }
 
 // ---------- Data ----------
@@ -891,6 +914,7 @@ function bindUI() {
   setSidebar(localStorage.getItem('skal.sidebarHidden') === '1');
   $('#sidebar-toggle').onclick = () => setSidebar(!$('#app').classList.contains('sidebar-hidden'));
   $('#btn-new').onclick = () => openEditor({});
+  $('#settings-btn').onclick = settingsMenu;
   $('#lang-select').innerHTML = Object.entries(I18N.LANGS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   $('#lang-select').onchange = (e) => setLanguage(e.target.value);
   $('#editor-close').onclick = closeEditor;
@@ -1021,6 +1045,6 @@ function bindUI() {
   // Sprog: tidligere valg, ellers styresystemets sprog (engelsk hvis det ikke findes)
   await setLanguage(localStorage.getItem('skal.lang') || I18N.detect(await api.locale()));
   // Se efter en ny version ved start og derefter hver 6. time
-  setTimeout(checkForUpdate, 5000);
-  setInterval(checkForUpdate, 6 * 3600 * 1000);
+  setTimeout(() => checkForUpdate(), 5000);
+  setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
 })();

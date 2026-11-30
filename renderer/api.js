@@ -179,6 +179,7 @@
     keySetup: (hostId, password) => call('key_setup', { hostId, password }),
     snippetsGet: () => call('snippets_get'),
     snippetsSet: (list) => call('snippets_set', { list }),
+    traySet: (o) => call('tray_set', o),
 
     // Windows-notifikation (advarsler)
     notify: async (title, body) => {

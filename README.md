@@ -38,7 +38,8 @@ The build also signs the update files that the app's auto-updater downloads, so 
 - Snippets (Ctrl+Shift+S or the `</>` button): saved commands you can insert into the terminal, optionally followed by Enter.
 - Type to several tabs at once (Ctrl+Shift+B, or right-click a tab): useful for updating several servers together. Tabs that receive the input are marked ⇶ with a yellow frame.
 - Quick actions on each server (right-click → **Quick actions**): processes, system log, Docker containers, disk usage, package updates and restart. Each opens a new tab and runs the command there, so `sudo` prompts work as usual. Your snippets are listed there too.
-- Automatic updates: Skal checks GitHub for a new version at startup and every 6 hours and asks before installing it.
+- Tray icon: minimizing or closing the window hides Skal in the system tray, where sessions and alerts keep running. Click the icon to bring it back; right-click → **Quit** to exit. Both can be turned off with the gear button at the bottom of the sidebar.
+- Automatic updates: Skal checks GitHub for a new version at startup and every 6 hours and asks before installing it. The automatic check can be turned off with the gear button, which also has **Check for updates now**.
 
 ### Files (dual-pane, like Total Commander / mc)
 

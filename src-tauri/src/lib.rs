@@ -6,6 +6,7 @@ mod sftp;
 mod ssh;
 mod status;
 mod store;
+mod tray;
 
 use error::Result;
 use serde_json::Value;
@@ -118,12 +119,14 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             status::start_cleanup(app.handle().clone());
+            tray::setup(app.handle())?;
             let title = format!("Skal {}", app.package_info().version);
             if let Some(w) = app.get_webview_window("main") {
                 w.set_title(&title)?;
             }
             Ok(())
         })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             can_encrypt,
             hosts_list,
@@ -135,6 +138,7 @@ pub fn run() {
             keys::key_setup,
             store::snippets_get,
             store::snippets_set,
+            tray::tray_set,
             ssh::hostkey_answer,
             ssh::ssh_connect,
             ssh::ssh_write,
