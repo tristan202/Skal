@@ -880,7 +880,6 @@ async function setLanguage(lang) {
   I18N.setLang(lang);
   document.documentElement.lang = I18N.lang;
   localStorage.setItem('skal.lang', I18N.lang);
-  $('#lang-select').value = I18N.lang;
   await api.setLang(I18N.lang); // dialoger og fejl fra hovedprocessen
   syncTray(); // menuteksterne i systembakken
   applyI18n();
@@ -899,7 +898,14 @@ function settingsMenu() {
     label: `${state[k] ? '✓ ' : ' '}${tr(key)}`,
     run: () => { state[k] = !state[k]; localStorage.setItem(`skal.${k}`, state[k] ? '1' : '0'); syncTray(); },
   });
-  showCtx(r.left, r.top - 170, [
+  // showCtx skubber menuen op, så den ikke går ud over bunden af vinduet
+  const show = (items) => showCtx(r.left, r.top, items);
+  const langs = () => show([
+    { label: tr('ctx.back'), run: settingsMenu }, '-',
+    ...Object.entries(I18N.LANGS).map(([k, v]) => ({ label: `${k === I18N.lang ? '✓ ' : ' '}${v}`, run: () => setLanguage(k) })),
+  ]);
+  show([
+    { label: ` ${tr('lang.label')}: ${I18N.LANGS[I18N.lang]} ›`, run: langs }, '-',
     toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'), '-',
     toggle('autoUpdate', 'set.autoUpdate'),
     { label: ` ${tr('set.checkNow')}`, run: () => checkForUpdate(true) },
@@ -915,8 +921,6 @@ function bindUI() {
   $('#sidebar-toggle').onclick = () => setSidebar(!$('#app').classList.contains('sidebar-hidden'));
   $('#btn-new').onclick = () => openEditor({});
   $('#settings-btn').onclick = settingsMenu;
-  $('#lang-select').innerHTML = Object.entries(I18N.LANGS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  $('#lang-select').onchange = (e) => setLanguage(e.target.value);
   $('#editor-close').onclick = closeEditor;
   $('#host-form').onsubmit = (e) => { e.preventDefault(); saveEditor(false); };
   $('#btn-save-connect').onclick = () => saveEditor(true);
