@@ -11,7 +11,7 @@ pub struct Tray {
     quit: MenuItem<Wry>,
 }
 
-fn show_main(app: &AppHandle) {
+pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -66,4 +66,24 @@ pub fn tray_set(t: tauri::State<'_, Tray>, minimize: bool, close: bool, show: St
     t.close.store(close, Ordering::Relaxed);
     let _ = t.show.set_text(show);
     let _ = t.quit.set_text(quit);
+}
+
+// Én kopi ad gangen (standard): slås fra med en markørfil, så det kan læses, før vinduet findes.
+// Ændringen gælder fra næste start.
+fn allow_multiple_file() -> std::path::PathBuf {
+    crate::store::data_dir().join("allow-multiple")
+}
+pub fn single_instance() -> bool {
+    !allow_multiple_file().exists()
+}
+#[tauri::command]
+pub fn single_set(on: bool) -> crate::error::Result<bool> {
+    let f = allow_multiple_file();
+    if on {
+        let _ = std::fs::remove_file(f);
+    } else {
+        std::fs::create_dir_all(crate::store::data_dir())?;
+        std::fs::write(f, "")?;
+    }
+    Ok(true)
 }

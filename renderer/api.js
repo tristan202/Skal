@@ -180,6 +180,7 @@
     snippetsGet: () => call('snippets_get'),
     snippetsSet: (list) => call('snippets_set', { list }),
     traySet: (o) => call('tray_set', o),
+    singleSet: (on) => call('single_set', { on }),
 
     // Lokal terminal (samme write/resize/disconnect som SSH)
     localShells: () => call('local_shells'),

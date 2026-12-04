@@ -118,7 +118,12 @@ fn hosts_delete(id: String) -> Result<bool> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     store::migrate_secrets();
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // En ny start viser i stedet den kopi, der allerede kører (fx skjult i systembakken)
+    if tray::single_instance() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -147,6 +152,7 @@ pub fn run() {
             store::snippets_get,
             store::snippets_set,
             tray::tray_set,
+            tray::single_set,
             backup::backup_export,
             backup::backup_import,
             log::log_start,

@@ -31,7 +31,7 @@ function loadPrefs() {
   try { term = JSON.parse(localStorage.getItem('skal.term') || '{}'); } catch { /* ugyldig: standard */ }
   Object.assign(state, {
     metricsOn: on('metrics'), alertsOn: localStorage.getItem('skal.alerts') === '1',
-    minTray: on('minTray'), closeTray: on('closeTray'), autoUpdate: on('autoUpdate'),
+    minTray: on('minTray'), closeTray: on('closeTray'), single: on('single'), autoUpdate: on('autoUpdate'),
     autoReconnect: on('autoReconnect'), restore: on('restore'),
     term: { ...TERM_DEFAULTS, ...term },
   });
@@ -1071,6 +1071,7 @@ async function setLanguage(lang) {
 // ---------- Indstillinger ----------
 function syncTray() {
   api.traySet({ minimize: state.minTray, close: state.closeTray, show: tr('tray.show'), quit: tr('tray.quit') });
+  api.singleSet(state.single); // gælder fra næste start
 }
 function settingsMenu() {
   const r = $('#settings-btn').getBoundingClientRect();
@@ -1087,7 +1088,7 @@ function settingsMenu() {
   show([
     { label: ` ${tr('lang.label')}: ${I18N.LANGS[I18N.lang]} ›`, run: langs },
     { label: ` ${tr('set.terminal')}`, run: termSettings }, '-',
-    toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'),
+    toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'), toggle('single', 'set.single'),
     toggle('autoReconnect', 'set.autoReconnect'), toggle('restore', 'set.restore'), '-',
     toggle('autoUpdate', 'set.autoUpdate'),
     { label: ` ${tr('set.checkNow')}`, run: () => checkForUpdate(true) }, '-',
