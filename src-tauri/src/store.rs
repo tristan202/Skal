@@ -53,6 +53,8 @@ pub struct Host {
     pub auth_type: String,
     pub key_path: String,
     pub color: String,
+    pub notes: String,
+    pub mac: String,
     pub password: String,
     pub passphrase: String,
 }

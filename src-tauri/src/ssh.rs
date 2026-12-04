@@ -409,7 +409,11 @@ pub async fn ssh_connect(
                 ChannelMsg::Close => break,
                 _ => continue,
             };
-            if !text.is_empty() && on_data.send(text).is_err() {
+            if text.is_empty() {
+                continue;
+            }
+            crate::log::write(&app, &session_id, &text);
+            if on_data.send(text).is_err() {
                 break;
             }
         }
@@ -438,6 +442,8 @@ pub async fn ssh_connect(
 pub fn ssh_write(state: tauri::State<'_, AppState>, id: String, data: String) {
     if let Some(s) = state.sessions.lock().unwrap().get(&id) {
         let _ = s.tx.send(Input::Data(data));
+    } else if let Some(p) = state.ptys.lock().unwrap().get(&id) {
+        p.write(&data);
     }
 }
 
@@ -445,6 +451,8 @@ pub fn ssh_write(state: tauri::State<'_, AppState>, id: String, data: String) {
 pub fn ssh_resize(state: tauri::State<'_, AppState>, id: String, cols: u32, rows: u32) {
     if let Some(s) = state.sessions.lock().unwrap().get(&id) {
         let _ = s.tx.send(Input::Resize(cols, rows));
+    } else if let Some(p) = state.ptys.lock().unwrap().get(&id) {
+        p.resize(cols, rows);
     }
 }
 
@@ -454,7 +462,11 @@ pub fn ssh_disconnect(app: AppHandle, id: String) {
 }
 
 fn disconnect(app: &AppHandle, id: &str) {
-    let old = app.state::<AppState>().sessions.lock().unwrap().remove(id);
+    let st = app.state::<AppState>();
+    if let Some(p) = st.ptys.lock().unwrap().remove(id) {
+        p.kill();
+    }
+    let old = st.sessions.lock().unwrap().remove(id);
     if let Some(s) = old {
         tauri::async_runtime::spawn(async move {
             let _ = s.conn.disconnect(Disconnect::ByApplication, "", "en").await;

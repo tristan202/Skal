@@ -181,6 +181,22 @@
     snippetsSet: (list) => call('snippets_set', { list }),
     traySet: (o) => call('tray_set', o),
 
+    // Lokal terminal (samme write/resize/disconnect som SSH)
+    localShells: () => call('local_shells'),
+    localStart: (opts) => {
+      const onData = new Channel();
+      onData.onmessage = (d) => dataFn(opts.sessionId, d);
+      return call('local_start', { ...opts, onData });
+    },
+    // Logning, sikkerhedskopi og Wake-on-LAN
+    logStart: (id, path) => call('log_start', { id, path }),
+    logStop: (id) => call('log_stop', { id }),
+    pickSave: (name, ext) => T.dialog.save({ defaultPath: name, filters: [{ name: ext, extensions: [ext] }] }),
+    pickOpen: (ext) => T.dialog.open({ filters: [{ name: ext, extensions: [ext] }] }),
+    backupExport: (path, password, settings) => call('backup_export', { path, password, settings }),
+    backupImport: (path, password) => call('backup_import', { path, password }),
+    wol: (mac) => call('wol_send', { mac }),
+
     // Windows-notifikation (advarsler)
     notify: async (title, body) => {
       const n = T.notification;

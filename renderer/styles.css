@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13.5px/1.45 var(--ui); overflow: hidden; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #2c3147; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
@@ -83,7 +83,7 @@ button, input, select { font: inherit; color: inherit; }
 #terms { flex: 1; position: relative; background: var(--bg); }
 .term-pane { position: absolute; inset: 0; display: none; }
 .term-pane.active { display: flex; }
-.term-box { flex: 1; min-width: 0; height: 100%; padding: 8px 4px 8px 12px; }
+.term-box { flex: 1; min-width: 0; height: 100%; padding: 8px 4px 8px 12px; position: relative; }
 .term-wrap { width: 100%; height: 100%; overflow: hidden; }
 .term-wrap .xterm { height: 100%; }
 
@@ -124,8 +124,9 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--panel); borde
 .panel-head h2 { margin: 0; font-size: 16px; flex: 1; }
 #host-form { flex: 1; overflow-y: auto; padding: 8px 20px 0; display: flex; flex-direction: column; gap: 12px; }
 #host-form label, .field-label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
-#host-form input:not([type=checkbox]), #host-form select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; color: var(--text); font-size: 13.5px; outline: none; width: 100%; }
-#host-form input:focus, #host-form select:focus { border-color: var(--accent); }
+#host-form input:not([type=checkbox]), #host-form select, #host-form textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; color: var(--text); font-size: 13.5px; outline: none; width: 100%; }
+#host-form textarea { resize: vertical; min-height: 54px; }
+#host-form input:focus, #host-form select:focus, #host-form textarea:focus { border-color: var(--accent); }
 .row { display: flex; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
 .port { width: 86px; }
@@ -302,3 +303,11 @@ label.check { flex-direction: row !important; align-items: center; gap: 8px !imp
 .term-pane.bc .term-box { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 4px; }
 .tab.paired { color: var(--text); background: #1b1f2e; }
 .tab .bc { color: var(--warn); font-size: 12px; }
+.tab .rec { color: var(--danger); font-size: 10px; }
+.card .note { color: var(--muted); font-size: 12px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.term-search { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.term-search input { width: 200px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; outline: none; }
+.term-search input:focus { border-color: var(--accent); }
+.term-search .count { color: var(--muted); font-size: 12px; min-width: 44px; text-align: center; }
+.term-search .icon-btn { padding: 3px 7px; }
+.dlg-body select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; outline: none; }

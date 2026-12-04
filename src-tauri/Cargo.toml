@@ -1,6 +1,6 @@
 [package]
 name = "skal"
-version = "0.5.2"
+version = "0.6.0"
 description = "Skal – a small SSH client with tabs and an editable server list"
 authors = ["Allan"]
 license = "GPL-3.0-or-later"
@@ -32,6 +32,7 @@ dirs = "6"
 notify = "8"
 trash = "5"
 aes-gcm = "0.10"
+portable-pty = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }

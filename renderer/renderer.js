@@ -1,4 +1,4 @@
-/* global Terminal, FitAddon, Unicode11Addon, Commander, I18N, api */
+/* global Terminal, FitAddon, Unicode11Addon, SearchAddon, Commander, I18N, api */
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,21 +19,50 @@ const state = {
   collapsed: new Set(),
   metrics: {},       // hostId -> seneste serverstatus
   ping: {},          // hostId -> svarer SSH-porten?
-  metricsOn: localStorage.getItem('skal.metrics') !== '0',
-  alertsOn: localStorage.getItem('skal.alerts') === '1',
-  // Systembakke: begge slået til, indtil brugeren vælger andet
-  minTray: localStorage.getItem('skal.minTray') !== '0',
-  closeTray: localStorage.getItem('skal.closeTray') !== '0',
-  autoUpdate: localStorage.getItem('skal.autoUpdate') !== '0',
   snippets: [],      // [{ name, cmd, run }]
+  shells: [],        // lokale skaller: [{ id, name }]
 };
 
-const termTheme = {
-  background: '#171a26', foreground: '#dfe3ee', cursor: '#5b8def', cursorAccent: '#171a26',
-  selectionBackground: '#5b8def55',
-  black: '#1d2131', red: '#e5534b', green: '#57c27a', yellow: '#e0b44a', blue: '#5b8def', magenta: '#b382f0', cyan: '#3ec3c9', white: '#c9cfdd',
-  brightBlack: '#5a6280', brightRed: '#ff7b72', brightGreen: '#7ee39b', brightYellow: '#f2cc60', brightBlue: '#82a9ff', brightMagenta: '#d2a8ff', brightCyan: '#76e3ea', brightWhite: '#ffffff',
+// Indstillinger fra localStorage (også efter import af en sikkerhedskopi)
+const TERM_DEFAULTS = { fontSize: 14, fontFamily: '', theme: 'skal', scrollback: 10000 };
+function loadPrefs() {
+  const on = (k) => localStorage.getItem(`skal.${k}`) !== '0'; // slået til, indtil brugeren vælger andet
+  let term = {};
+  try { term = JSON.parse(localStorage.getItem('skal.term') || '{}'); } catch { /* ugyldig: standard */ }
+  Object.assign(state, {
+    metricsOn: on('metrics'), alertsOn: localStorage.getItem('skal.alerts') === '1',
+    minTray: on('minTray'), closeTray: on('closeTray'), autoUpdate: on('autoUpdate'),
+    autoReconnect: on('autoReconnect'), restore: on('restore'),
+    term: { ...TERM_DEFAULTS, ...term },
+  });
+}
+loadPrefs();
+
+const ANSI = (bg, fg, cursor, c) => ({
+  background: bg, foreground: fg, cursor, cursorAccent: bg, selectionBackground: cursor + '55',
+  black: c[0], red: c[1], green: c[2], yellow: c[3], blue: c[4], magenta: c[5], cyan: c[6], white: c[7],
+  brightBlack: c[8], brightRed: c[9], brightGreen: c[10], brightYellow: c[11], brightBlue: c[12], brightMagenta: c[13], brightCyan: c[14], brightWhite: c[15],
+});
+const THEMES = {
+  skal: ANSI('#171a26', '#dfe3ee', '#5b8def', ['#1d2131', '#e5534b', '#57c27a', '#e0b44a', '#5b8def', '#b382f0', '#3ec3c9', '#c9cfdd', '#5a6280', '#ff7b72', '#7ee39b', '#f2cc60', '#82a9ff', '#d2a8ff', '#76e3ea', '#ffffff']),
+  classic: ANSI('#000000', '#cccccc', '#cccccc', ['#000000', '#cd0000', '#00cd00', '#cdcd00', '#1e6fe8', '#cd00cd', '#00cdcd', '#e5e5e5', '#7f7f7f', '#ff0000', '#00ff00', '#ffff00', '#5c9cff', '#ff00ff', '#00ffff', '#ffffff']),
+  solarized: ANSI('#002b36', '#93a1a1', '#93a1a1', ['#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5', '#586e75', '#cb4b16', '#93a1a1', '#839496', '#6c71c4', '#d33682', '#2aa198', '#fdf6e3']),
+  light: ANSI('#fbfbfd', '#2a2f3a', '#3a6fd8', ['#2a2f3a', '#c4302b', '#2e8b46', '#a87400', '#3a6fd8', '#8a4fc7', '#16838a', '#d8dce5', '#6b7280', '#e0453f', '#38a258', '#c08a00', '#5585ea', '#a066dd', '#1e9aa2', '#ffffff']),
 };
+const FONT = '"Cascadia Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace';
+function termOptions() {
+  const p = state.term;
+  return {
+    fontSize: p.fontSize, scrollback: p.scrollback, theme: THEMES[p.theme] || THEMES.skal,
+    fontFamily: p.fontFamily ? `"${p.fontFamily.replace(/"/g, '')}", ${FONT}` : FONT,
+  };
+}
+function applyTerm() {
+  localStorage.setItem('skal.term', JSON.stringify(state.term));
+  const o = termOptions();
+  for (const t of state.tabs) { Object.assign(t.term.options, o); t.box.style.background = o.theme.background; }
+  fitActive();
+}
 
 // ---------- Hjælpere ----------
 function colorFor(h) {
@@ -57,7 +86,7 @@ const isLive = (hostId) => state.tabs.some((t) => t.hostId === hostId && t.statu
 function filteredHosts() {
   const q = state.filter.trim().toLowerCase();
   return state.hosts
-    .filter((h) => !q || [h.name, h.host, h.username, h.group].some((v) => (v || '').toLowerCase().includes(q)))
+    .filter((h) => !q || [h.name, h.host, h.username, h.group, h.notes].some((v) => (v || '').toLowerCase().includes(q)))
     .sort((a, b) => label(a).localeCompare(label(b), I18N.locale));
 }
 function grouped(list) {
@@ -135,7 +164,7 @@ function renderHome() {
     for (const h of hosts) {
       html += `<div class="card ${state.selected === h.id ? 'selected' : ''}" data-id="${h.id}" tabindex="0" role="button" title="${esc(tr('host.dblclick'))}">
         ${avatar(h, 'lg')}
-        <div class="meta"><div class="name"><span class="n">${esc(label(h))}</span>${pingDot(h.id)}</div><div class="sub">${esc(sub(h))}</div></div>
+        <div class="meta"><div class="name"><span class="n">${esc(label(h))}</span>${pingDot(h.id)}</div><div class="sub">${esc(sub(h))}</div>${h.notes ? `<div class="note" title="${esc(h.notes)}">${esc(h.notes.split(/\r?\n/)[0])}</div>` : ''}</div>
         <button class="edit" data-edit="${h.id}" title="${esc(tr('btn.edit'))}" aria-label="${esc(tr('btn.edit'))}">✎</button>
         ${state.metricsOn ? `<div class="metrics" data-metrics="${h.id}">${metricsHtml(state.metrics[h.id])}</div>` : ''}
       </div>`;
@@ -152,6 +181,9 @@ function renderHome() {
     <kbd>${cs}E</kbd><span>${tr('keys.split')}</span>
     <kbd>${cs}S</kbd><span>${tr('snip.name')}</span>
     <kbd>${cs}B</kbd><span>${tr('keys.broadcast')}</span>
+    <kbd>${cs}G</kbd><span>${tr('keys.find')}</span>
+    <kbd>${cs}T</kbd><span>${tr('keys.local')}</span>
+    <kbd>${tr('keys.ctrl')}+ + / −</kbd><span>${tr('keys.zoom')}</span>
     <kbd>${cs}C / V</kbd><span>${tr('keys.copyPaste')}</span>
     <kbd>${tr('keys.rightClick')}</kbd><span>${tr('keys.paste')}</span>
   </div>`;
@@ -286,7 +318,7 @@ function renderTabs() {
     const n = counts[t.title] > 1 ? ` (${counts[t.title]})` : '';
     const cls = state.active === t.id ? 'active' : shown.has(t.id) ? 'paired' : '';
     return `<button class="tab ${cls}" data-id="${t.id}" role="tab" title="${esc(sub(t.host))}">
-      <span class="status ${t.status}"></span>${t.broadcast ? `<span class="bc" title="${esc(tr('bc.tabTitle'))}">⇶</span>` : ''}<span class="title">${esc(t.title + n)}</span>
+      <span class="status ${t.status}"></span>${t.broadcast ? `<span class="bc" title="${esc(tr('bc.tabTitle'))}">⇶</span>` : ''}${t.logPath ? `<span class="rec" title="${esc(tr('log.tabTitle', { path: t.logPath }))}">●</span>` : ''}<span class="title">${esc(t.title + n)}</span>
       <span class="close" data-close="${t.id}" title="${esc(tr('tab.closeTitle'))}">✕</span>
     </button>`;
   }).join('');
@@ -301,10 +333,31 @@ function renderTabs() {
   }
   $('#terms').classList.toggle('split', shown.size > 1);
   const at = getTab(state.active);
-  $('#view-switch').hidden = !at;
+  $('#view-switch').hidden = !at || !!at.local;
   $('#snip-btn').hidden = !at;
   $('#view-switch').querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === (at?.view || 'terminal')));
   renderSidebar(); // live-prikker
+  saveOpenTabs();
+}
+
+// ---------- Gendan faner ved start ----------
+let restored = false; // gem først, når de gamle faner er åbnet igen
+function saveOpenTabs() {
+  if (!restored) return;
+  const list = state.tabs.map((t) => (t.local ? { local: t.local } : t.hostId ? { hostId: t.hostId } : null)).filter(Boolean);
+  localStorage.setItem('skal.session', JSON.stringify(list));
+}
+async function restoreTabs() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('skal.session') || '[]'); } catch { /* ingen */ }
+  if (state.restore) {
+    for (const s of list) {
+      const h = s.hostId && state.hosts.find((x) => x.id === s.hostId);
+      if (s.local) openLocal(s.local); else if (h) await openSession(h);
+    }
+  }
+  restored = true;
+  saveOpenTabs();
 }
 
 // ---------- Faner / sessioner ----------
@@ -369,15 +422,18 @@ async function openSession(host, { adhoc = false, password, passphrase, run, spl
 
   // Fanen gøres synlig FØR terminalen åbnes, så xterm kan måle fonten korrekt.
   // (Ellers måler den 0, og serveren får standardbredden 80 kolonner.)
-  const tab = { id, host, hostId: adhoc ? null : host.id, adhoc: adhoc ? host : null, title: label(host), term: null, fit: null, el, box, wrap, view: 'terminal', status: 'connecting', password, passphrase, run, broadcast: !!broadcast };
+  const tab = { id, host, hostId: adhoc ? null : host.id, adhoc: adhoc ? host : null, local: host.local, title: label(host), term: null, fit: null, el, box, wrap, view: 'terminal', status: 'connecting', password, passphrase, run, broadcast: !!broadcast };
   const other = splitWith && getTab(splitWith);
   if (other) { unsplit(other); tab.partner = other.id; other.partner = id; }
   // Fil-commanderen (lokal | server) – en alternativ visning i samme fane
-  tab.cmd = Commander.create(tab, {
-    writeToTerminal: (d) => { if (tab.status === 'connected') api.write(id, d); },
-    showTerminal: () => setView(tab, 'terminal'),
-    showCtx,
-  });
+  // (en lokal terminal har ingen filvisning – en tom erstatning tager imod kaldene)
+  tab.cmd = host.local
+    ? new Proxy({ el: document.createElement('div') }, { get: (o, k) => (k in o ? o[k] : () => {}) })
+    : Commander.create(tab, {
+      writeToTerminal: (d) => { if (tab.status === 'connected') api.write(id, d); },
+      showTerminal: () => setView(tab, 'terminal'),
+      showCtx,
+    });
   el.appendChild(tab.cmd.el);
   applyI18n(tab.cmd.el); // oversæt commanderens faste tekster
   // Tilpas terminalen, når dens plads ændrer sig
@@ -387,14 +443,16 @@ async function openSession(host, { adhoc = false, password, passphrase, run, spl
   state.active = id;
   renderTabs();
 
+  const opts = termOptions();
+  box.style.background = opts.theme.background;
   const term = new Terminal({
-    fontFamily: '"Cascadia Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
-    fontSize: 14, lineHeight: 1.15, cursorBlink: true, scrollback: 10000,
-    theme: termTheme, macOptionIsMeta: true, rightClickSelectsWord: false,
-    allowProposedApi: true, // kræves af unicode-API'et
+    ...opts, lineHeight: 1.15, cursorBlink: true, macOptionIsMeta: true, rightClickSelectsWord: false,
+    allowProposedApi: true, // kræves af unicode-API'et og søgningens markeringer
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
+  tab.search = new SearchAddon.SearchAddon();
+  term.loadAddon(tab.search);
   // Brug Unicode 11-bredder som moderne Linux: emoji og mange symboler fylder
   // 2 kolonner. Med xterm.js' standard (Unicode 6) kommer markøren ud af trit
   // med shell'en, når prompten indeholder sådanne tegn.
@@ -420,17 +478,18 @@ async function openSession(host, { adhoc = false, password, passphrase, run, spl
 }
 
 async function connect(tab) {
+  clearTimeout(tab.retryTimer);
   tab.status = 'connecting';
   renderTabs();
-  tab.term.write(`\x1b[90m${tr('term.connecting', { host: sub(tab.host) })}\x1b[0m\r\n`);
+  if (!tab.local) tab.term.write(`\x1b[90m${tr('term.connecting', { host: sub(tab.host) })}\x1b[0m\r\n`);
   await waitForFit(tab); // korrekt bredde/højde fra start
   try {
-    await api.connect({
-      sessionId: tab.id, hostId: tab.hostId, adhoc: tab.adhoc,
-      cols: tab.term.cols, rows: tab.term.rows, password: tab.password, passphrase: tab.passphrase,
-    });
+    const size = { sessionId: tab.id, cols: tab.term.cols, rows: tab.term.rows };
+    if (tab.local) await api.localStart({ ...size, shell: tab.local });
+    else await api.connect({ ...size, hostId: tab.hostId, adhoc: tab.adhoc, password: tab.password, passphrase: tab.passphrase });
     if (!getTab(tab.id)) return api.disconnect(tab.id); // fanen blev lukket imens
     tab.status = 'connected';
+    tab.retries = 0;
     fitTab(tab);
     api.resize(tab.id, tab.term.cols, tab.term.rows);
     tab.cmd.onConnected();
@@ -453,7 +512,10 @@ async function connect(tab) {
     }
     tab.status = 'closed';
     tab.cmd.onDisconnected();
-    tab.term.write(`\r\n\x1b[31m✖ ${cleanErr(e)}\x1b[0m\r\n\x1b[90m${tr('term.retry')}\x1b[0m\r\n`);
+    tab.term.write(`\r\n\x1b[31m✖ ${cleanErr(e)}\x1b[0m\r\n`);
+    // Under automatisk genforbindelse prøves igen – men ikke ved login- og host key-fejl
+    const fatal = /^(AUTH|NEED_|BAD_|HOSTKEY)/.test(String(e?.message)) || cleanErr(e) === tr('err.cancelled');
+    if (!(tab.retries && !fatal && scheduleReconnect(tab))) tab.term.write(`\x1b[90m${tr('term.retry')}\x1b[0m\r\n`);
   }
   renderTabs();
 }
@@ -463,6 +525,8 @@ function closeTab(id) {
   if (i < 0) return;
   const [t] = state.tabs.splice(i, 1);
   unsplit(t);
+  clearTimeout(t.retryTimer);
+  if (t.logPath) api.logStop(id);
   api.disconnect(id);
   t.ro?.disconnect();
   t.cmd.dispose();
@@ -493,6 +557,102 @@ function setBroadcast(tabs, on) {
   renderTabs();
 }
 
+// ---------- Automatisk genforbindelse ----------
+const RETRY_S = [2, 5, 10, 30, 60];
+function scheduleReconnect(t) {
+  if (!state.autoReconnect || t.local || (t.retries || 0) >= 30) return false;
+  const s = RETRY_S[Math.min(t.retries || 0, RETRY_S.length - 1)];
+  t.retries = (t.retries || 0) + 1;
+  t.term.write(`\x1b[90m${tr('term.retryIn', { s })}\x1b[0m\r\n`);
+  clearTimeout(t.retryTimer);
+  t.retryTimer = setTimeout(() => { if (getTab(t.id) && t.status === 'closed') connect(t); }, s * 1000);
+  return true;
+}
+
+// ---------- Lokal terminal ----------
+function openLocal(shell) {
+  const s = state.shells.find((x) => x.id === shell) || state.shells[0] || { id: 'powershell', name: 'PowerShell' };
+  openSession({ name: s.name, host: '', username: '', port: 22, authType: 'local', local: s.id }, { adhoc: true });
+}
+function localMenu() {
+  const r = $('#local-btn').getBoundingClientRect();
+  showCtx(r.left, r.bottom + 4, state.shells.map((s) => ({ label: s.name, run: () => openLocal(s.id) })));
+}
+
+// ---------- Søgning i terminalen ----------
+const FIND_DECO = { matchBackground: '#e0b44a66', activeMatchBackground: '#e0b44a', matchOverviewRuler: '#e0b44a', activeMatchColorOverviewRuler: '#ff7b72' };
+function openFind(t) {
+  if (t.view === 'files') setView(t, 'terminal');
+  if (!t.findBar) {
+    const bar = document.createElement('div');
+    bar.className = 'term-search';
+    bar.innerHTML = `<input spellcheck="false" /><span class="count"></span>
+      <button type="button" class="icon-btn" data-d="-1">↑</button><button type="button" class="icon-btn" data-d="1">↓</button>
+      <button type="button" class="icon-btn" data-x>✕</button>`;
+    t.box.appendChild(bar);
+    const input = bar.querySelector('input'), count = bar.querySelector('.count');
+    const go = (d, incremental) => {
+      const q = input.value;
+      if (!q) { t.search.clearDecorations(); count.textContent = ''; return; }
+      const o = { decorations: FIND_DECO, incremental };
+      if (d < 0) t.search.findPrevious(q, o); else t.search.findNext(q, o);
+    };
+    t.search.onDidChangeResults(({ resultIndex, resultCount }) => {
+      count.textContent = resultCount > 0 ? `${resultIndex + 1}/${resultCount}` : resultCount === 0 && input.value ? tr('find.none') : '';
+    });
+    input.oninput = () => go(1, true);
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+      if (e.key === 'Escape') { e.stopPropagation(); closeFind(t); }
+    };
+    bar.onclick = (e) => {
+      if (e.target.closest('[data-x]')) return closeFind(t);
+      const d = e.target.closest('[data-d]'); if (d) go(Number(d.dataset.d));
+    };
+    t.findBar = bar;
+  }
+  const input = t.findBar.querySelector('input');
+  input.placeholder = tr('find.ph');
+  t.findBar.querySelector('[data-d="-1"]').title = tr('find.prev');
+  t.findBar.querySelector('[data-d="1"]').title = tr('find.next');
+  t.findBar.hidden = false;
+  const sel = t.term.getSelection();
+  if (sel && !sel.includes('\n')) input.value = sel;
+  input.select();
+  input.focus();
+  if (input.value) input.dispatchEvent(new Event('input'));
+}
+function closeFind(t) {
+  if (!t.findBar) return;
+  t.findBar.hidden = true;
+  t.search.clearDecorations();
+  t.term.focus();
+}
+
+// ---------- Logning til fil ----------
+async function toggleLog(t) {
+  if (t.logPath) {
+    await api.logStop(t.id);
+    toast(tr('log.stopped', { path: t.logPath }), 'ok');
+    t.logPath = null;
+    return renderTabs();
+  }
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
+  const path = await api.pickSave(`${t.title.replace(/[\\/:*?"<>|]/g, '_')}-${stamp}.log`, 'log');
+  if (!path) return;
+  try {
+    await api.logStart(t.id, path);
+    t.logPath = path;
+    toast(tr('log.started', { path }), 'ok');
+    renderTabs();
+  } catch (e) { toast(cleanErr(e), 'error', 12000); }
+}
+
+function zoomTerm(d) {
+  state.term.fontSize = d ? Math.max(8, Math.min(32, state.term.fontSize + d)) : TERM_DEFAULTS.fontSize;
+  applyTerm();
+}
+
 function cycleTab(dir) {
   const ids = ['home', ...state.tabs.map((t) => t.id)];
   const i = ids.indexOf(state.active);
@@ -510,15 +670,22 @@ function handleShortcut(e) {
   const ctrl = e.ctrlKey || e.metaKey;
   const t = getTab(state.active);
   if (ctrl && e.key === 'Tab') { cycleTab(e.shiftKey ? -1 : 1); return true; }
+  // Skriftstørrelse: Ctrl + plus/minus, Ctrl+0 nulstiller
+  if (ctrl && !e.shiftKey && !e.altKey && t) {
+    const d = { '+': 1, '=': 1, '-': -1, '0': 0 }[e.key];
+    if (d !== undefined) { zoomTerm(d); return true; }
+  }
   if (!(ctrl && e.shiftKey)) return false;
   switch (e.key.toLowerCase()) {
+    case 'g': if (t) openFind(t); return true;
+    case 't': openLocal(state.shells[0]?.id); return true;
     case 'w': if (t) closeTab(t.id); return true;
     case 'h': setSidebar(false); activate('home'); $('#search').focus(); return true;
     case 'd': if (t) openSession(t.host, { adhoc: !!t.adhoc, password: t.password, passphrase: t.passphrase }); return true;
     case 'c': if (t) { const s = t.term.getSelection(); if (s) api.clipWrite(s); } return true;
     case 'v': if (t) pasteInto(t); return true;
     case 'n': openEditor({}); return true;
-    case 'f': if (t) setView(t, t.view === 'files' ? 'terminal' : 'files'); return true;
+    case 'f': if (t && !t.local) setView(t, t.view === 'files' ? 'terminal' : 'files'); return true;
     case 'e': if (t) splitTab(t); return true;
     case 's': if (t) snippetMenu(t); return true;
     case 'b': if (t) setBroadcast([t], !t.broadcast); return true;
@@ -548,7 +715,7 @@ function openEditor(host) {
   f.reset();
   const isNew = !host.id;
   editorTexts();
-  for (const k of ['name', 'group', 'host', 'username', 'keyPath']) f.elements[k].value = host[k] || '';
+  for (const k of ['name', 'group', 'host', 'username', 'keyPath', 'notes', 'mac']) f.elements[k].value = host[k] || '';
   f.elements.port.value = host.port || 22;
   f.elements.authType.value = host.authType || 'password';
   f.elements.color.value = host.color || '';
@@ -591,6 +758,7 @@ async function saveEditor(andConnect) {
   if (!v.host.trim()) { err.textContent = tr('form.needHost'); err.hidden = false; f.elements.host.focus(); return; }
   if (!v.username.trim()) { err.textContent = tr('form.needUser'); err.hidden = false; f.elements.username.focus(); return; }
   if (v.authType === 'key' && !v.keyPath.trim()) { err.textContent = tr('form.needKey'); err.hidden = false; return; }
+  if (v.mac.trim() && !/^[0-9a-f]{2}([:\-. ]?[0-9a-f]{2}){5}$/i.test(v.mac.trim())) { err.textContent = tr('wol.badMac'); err.hidden = false; f.elements.mac.focus(); return; }
   const saved = await api.saveHost({
     ...v, id: state.editing?.id,
     clearPassword: f.elements.clearPassword.checked,
@@ -656,6 +824,7 @@ function hostCtx(e, h) {
     { label: tr('ctx.moveGroup'), run: () => moveToGroup(h) },
     { label: `${tr('ctx.actions')} ›`, run: () => showCtx(e.clientX, e.clientY, quickMenu(h, () => hostCtx(e, h))) },
     ...(h.authType !== 'key' ? [{ label: tr('ctx.keySetup'), run: () => setupKey(h) }] : []),
+    ...(h.mac ? [{ label: tr('ctx.wake'), run: () => wake(h) }] : []),
     '-',
     { label: tr('btn.delete'), danger: true, run: () => deleteHost(h) },
   ]);
@@ -674,7 +843,9 @@ function tabCtx(e, t) {
   e.preventDefault();
   showCtx(e.clientX, e.clientY, [
     { label: tr('ctx.reconnect'), run: () => { api.disconnect(t.id); t.status = 'closed'; connect(t); } },
-    { label: t.view === 'files' ? tr('ctx.showTerminal') : tr('ctx.showFiles'), run: () => { activate(t.id); setView(t, t.view === 'files' ? 'terminal' : 'files'); } },
+    ...(t.local ? [] : [{ label: t.view === 'files' ? tr('ctx.showTerminal') : tr('ctx.showFiles'), run: () => { activate(t.id); setView(t, t.view === 'files' ? 'terminal' : 'files'); } }]),
+    { label: tr('ctx.find'), run: () => { activate(t.id); openFind(t); } },
+    { label: t.logPath ? tr('ctx.logStop') : tr('ctx.logStart'), run: () => toggleLog(t) },
     { label: tr('keys.dupSession'), run: () => openSession(t.host, { adhoc: !!t.adhoc, password: t.password, passphrase: t.passphrase }) },
     t.partner ? { label: tr('ctx.unsplit'), run: () => { unsplit(t); renderTabs(); fitActive(); } } : { label: tr('ctx.split'), run: () => splitTab(t) },
     '-',
@@ -766,6 +937,15 @@ async function setupKey(h) {
   } catch (e) {
     toast(cleanErr(e), 'error', 12000);
   } finally { busy.remove(); }
+}
+
+// ---------- Wake-on-LAN ----------
+async function wake(h) {
+  try {
+    await api.wol(h.mac);
+    toast(tr('wol.sent', { name: label(h) }), 'ok');
+    setTimeout(() => pollPing(true), 30000); // giv maskinen tid til at starte
+  } catch (e) { toast(cleanErr(e), 'error'); }
 }
 
 // ---------- Hurtige handlinger og snippets ----------
@@ -905,11 +1085,74 @@ function settingsMenu() {
     ...Object.entries(I18N.LANGS).map(([k, v]) => ({ label: `${k === I18N.lang ? '✓ ' : ' '}${v}`, run: () => setLanguage(k) })),
   ]);
   show([
-    { label: ` ${tr('lang.label')}: ${I18N.LANGS[I18N.lang]} ›`, run: langs }, '-',
-    toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'), '-',
+    { label: ` ${tr('lang.label')}: ${I18N.LANGS[I18N.lang]} ›`, run: langs },
+    { label: ` ${tr('set.terminal')}`, run: termSettings }, '-',
+    toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'),
+    toggle('autoReconnect', 'set.autoReconnect'), toggle('restore', 'set.restore'), '-',
     toggle('autoUpdate', 'set.autoUpdate'),
-    { label: ` ${tr('set.checkNow')}`, run: () => checkForUpdate(true) },
+    { label: ` ${tr('set.checkNow')}`, run: () => checkForUpdate(true) }, '-',
+    { label: ` ${tr('set.exportBackup')}`, run: exportBackup },
+    { label: ` ${tr('set.importBackup')}`, run: importBackup },
   ]);
+}
+
+const FONTS = ['Cascadia Mono', 'Cascadia Code', 'Consolas', 'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'Lucida Console', 'Courier New'];
+async function termSettings() {
+  const p = state.term;
+  const opt = (v, text, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(text)}</option>`;
+  const f = await dialog({
+    title: tr('ts.title'),
+    body: `<div class="row"><label class="field grow">${esc(tr('ts.font'))}<input name="font" list="font-list" value="${esc(p.fontFamily)}" placeholder="Cascadia Mono" /></label>
+      <label class="field port">${esc(tr('ts.size'))}<input name="size" type="number" min="8" max="32" value="${p.fontSize}" /></label></div>
+      <datalist id="font-list">${FONTS.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <label class="field">${esc(tr('ts.theme'))}<select name="theme">${Object.keys(THEMES).map((k) => opt(k, tr(`ts.theme.${k}`), p.theme)).join('')}</select></label>
+      <label class="field">${esc(tr('ts.scrollback'))}<input name="scrollback" type="number" min="1000" max="200000" step="1000" value="${p.scrollback}" /></label>`,
+    ok: tr('btn.save'),
+  });
+  if (!f) return;
+  const num = (v, lo, hi, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+  state.term = {
+    fontFamily: f.elements.font.value.trim(), fontSize: num(f.elements.size.value, 8, 32, 14),
+    theme: f.elements.theme.value, scrollback: num(f.elements.scrollback.value, 1000, 200000, 10000),
+  };
+  applyTerm();
+}
+
+// ---------- Sikkerhedskopi ----------
+// Alle indstillinger undtagen hvilke faner der var åbne
+const prefKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('skal.') && k !== 'skal.session');
+const pwField = (name, key) => `<label class="field">${esc(tr(key))}<input type="password" name="${name}" autocomplete="new-password" /></label>`;
+async function exportBackup() {
+  const f = await dialog({ title: tr('bak.exportTitle'), sub: tr('bak.exportSub'), ok: tr('bak.export'), body: pwField('pw', 'bak.pw') + pwField('pw2', 'bak.pw2') });
+  if (!f) return;
+  const pw = f.elements.pw.value;
+  if (pw.length < 8) return toast(tr('bak.short'), 'error');
+  if (pw !== f.elements.pw2.value) return toast(tr('bak.mismatch'), 'error');
+  const path = await api.pickSave(`skal-backup-${new Date().toISOString().slice(0, 10)}.skal`, 'skal');
+  if (!path) return;
+  try {
+    await api.backupExport(path, pw, Object.fromEntries(prefKeys().map((k) => [k, localStorage.getItem(k)])));
+    toast(tr('bak.saved', { path }), 'ok', 10000);
+  } catch (e) { toast(cleanErr(e), 'error', 12000); }
+}
+async function importBackup() {
+  const path = await api.pickOpen('skal');
+  if (!path) return;
+  const f = await dialog({ title: tr('bak.importTitle'), sub: tr('bak.importSub'), ok: tr('bak.import'), body: pwField('pw', 'bak.pw') });
+  if (!f) return;
+  try {
+    const r = await api.backupImport(path, f.elements.pw.value);
+    for (const [k, v] of Object.entries(r.settings || {})) {
+      if (k.startsWith('skal.') && k !== 'skal.session' && typeof v === 'string') localStorage.setItem(k, v);
+    }
+    loadPrefs();
+    await loadHosts();
+    state.snippets = await api.snippetsGet().catch(() => []);
+    setSidebar(localStorage.getItem('skal.sidebarHidden') === '1');
+    applyTerm();
+    await setLanguage(localStorage.getItem('skal.lang') || I18N.lang); // gentegner også alt
+    toast(tr('bak.restored', { n: r.hosts }), 'ok', 10000);
+  } catch (e) { toast(cleanErr(e), 'error', 12000); }
 }
 
 // ---------- Data ----------
@@ -987,6 +1230,7 @@ function bindUI() {
     const h = hostFromEvent(e); if (h) hostCtx(e, h);
   };
   $('#snip-btn').onclick = () => { const t = getTab(state.active); if (t) snippetMenu(t); };
+  $('#local-btn').onclick = localMenu;
 
   const tabbar = $('#tabbar');
   tabbar.onclick = (e) => {
@@ -1043,11 +1287,16 @@ function bindUI() {
     t.status = 'closed';
     t.cmd.onDisconnected();
     t.term.write(`\r\n\x1b[90m── ${tr('term.closed', { msg: msg ? ': ' + msg : '' })} ──\x1b[0m\r\n`);
+    scheduleReconnect(t);
     renderTabs();
   });
+  // Netværket er tilbage (fx efter dvale): prøv ventende genforbindelser med det samme
+  window.addEventListener('online', () => state.tabs.filter((t) => t.status === 'closed' && t.retries).forEach(connect));
+  state.shells = await api.localShells().catch(() => []);
   bindUI();
   // Sprog: tidligere valg, ellers styresystemets sprog (engelsk hvis det ikke findes)
   await setLanguage(localStorage.getItem('skal.lang') || I18N.detect(await api.locale()));
+  await restoreTabs();
   // Se efter en ny version ved start og derefter hver 6. time
   setTimeout(() => checkForUpdate(), 5000);
   setInterval(() => checkForUpdate(), 6 * 3600 * 1000);

@@ -24,8 +24,13 @@ The build also signs the update files that the app's auto-updater downloads, so 
 
 ## Features
 
-- Server list with groups, search and colors. Create, edit, duplicate and delete servers from the panel on the right or by right-clicking. Double-click to connect.
-- Multiple sessions in tabs, including several to the same server (Ctrl+Shift+D). Typing `exit` closes the tab; if the connection drops, press Enter to reconnect.
+- Server list with groups, search, colors and notes. Create, edit, duplicate and delete servers from the panel on the right or by right-clicking. Double-click to connect.
+- Multiple sessions in tabs, including several to the same server (Ctrl+Shift+D). Typing `exit` closes the tab. If the connection drops, Skal reconnects by itself (after 2, 5, 10, 30 and then every 60 seconds), or press Enter to reconnect right away. It doesn't retry after a login or host key error.
+- Tabs that were open when Skal closed are opened again at the next start.
+- Local terminal (Ctrl+Shift+T, or the terminal button in the tab bar): PowerShell, PowerShell 7, Command Prompt or WSL in a tab next to your SSH sessions.
+- Find in the terminal output (Ctrl+Shift+G, or right-click the tab): Enter and Shift+Enter jump between matches.
+- Log a session to a text file (right-click the tab → **Log session to file …**). Colour codes are removed. The tab shows a red dot while it logs.
+- Terminal settings (gear button → **Terminal …**): font, font size, colour theme and how many lines you can scroll back. Ctrl + plus/minus changes the font size, Ctrl+0 resets it.
 - Log in with a password, private key or SSH agent (Pageant or the Windows OpenSSH agent). Keys can be OpenSSH, PEM, PKCS#8 or PuTTY .ppk (v2 and v3). If a passphrase is missing, you'll be prompted.
 - Passwords are encrypted with Windows' DPAPI, tied to your user account. Passwords saved by the old Electron version are converted automatically.
 - Host key checking with "trust on first use" and a clear warning if a server's key changes.
@@ -39,6 +44,8 @@ The build also signs the update files that the app's auto-updater downloads, so 
 - Type to several tabs at once (Ctrl+Shift+B, or right-click a tab): useful for updating several servers together. Tabs that receive the input are marked ⇶ with a yellow frame.
 - Quick actions on each server (right-click → **Quick actions**): processes, system log, Docker containers, disk usage, package updates and restart. Each opens a new tab and runs the command there, so `sudo` prompts work as usual. Your snippets are listed there too.
 - Tray icon: minimizing or closing the window hides Skal in the system tray, where sessions and alerts keep running. Click the icon to bring it back; right-click → **Quit** to exit. Both can be turned off with the gear button at the bottom of the sidebar.
+- Wake-on-LAN: give a server its MAC address in the editor, then right-click it → **Wake up**. The packet goes out as a broadcast on the PC's main network.
+- Backup (gear button → **Export backup …**): servers with their saved passwords, known host keys, snippets and settings in one file, encrypted with a password you choose (AES-256-GCM, PBKDF2). **Import backup …** on another PC merges it in.
 - Automatic updates: Skal checks GitHub for a new version at startup and every 6 hours and asks before installing it. The automatic check can be turned off with the gear button, which also has **Check for updates now**.
 
 ### Files (dual-pane, like Total Commander / mc)
@@ -80,7 +87,7 @@ Turn on **Alerts** on the Hosts page to get a Windows notification when a server
 
 ## Languages
 
-Skal is available in Danish, English, German, French, Italian, Spanish and Swedish. On first launch it uses the Windows language (English if it isn't one of the seven). Change it at the bottom of the sidebar – it takes effect immediately, including in open sessions, dialogs and error messages.
+Skal is available in Danish, English, German, French, Italian, Spanish and Swedish. On first launch it uses the Windows language (English if it isn't one of the seven). Change it with the gear button at the bottom of the sidebar – it takes effect immediately, including in open sessions, dialogs and error messages.
 
 All strings live in `renderer/strings.js` with the seven languages side by side. To add a new language, give every string a translation and add the language to `LANGS` and `LOCALES` at the top of the file.
 
@@ -97,6 +104,9 @@ All strings live in `renderer/strings.js` with the seven languages side by side.
 | Ctrl+Shift+E | Split screen with a new session |
 | Ctrl+Shift+S | Snippets |
 | Ctrl+Shift+B | Type to several tabs (on/off) |
+| Ctrl+Shift+G | Find in terminal |
+| Ctrl+Shift+T | New local terminal |
+| Ctrl + plus / minus / 0 | Font size larger / smaller / reset |
 | Ctrl+Shift+C / V | Copy / paste |
 | Middle-click on tab | Close tab |
 
@@ -113,6 +123,10 @@ All strings live in `renderer/strings.js` with the seven languages side by side.
   - `sftp.rs`: file transfer and editing of server files
   - `import.rs`: import from `~/.ssh/config` and PuTTY
   - `keys.rs`: SSH key creation and installation on a server
+  - `pty.rs`: local terminal tabs (ConPTY)
+  - `log.rs`: session logging
+  - `backup.rs`: encrypted backup export and import
+  - `wol.rs`: Wake-on-LAN
   - `local.rs`: the local side of the file manager
   - `status.rs`: server status and the online dot
 - `renderer/`: the user interface (`api.js` is the bridge to the backend; `renderer.js`, `commander.js`, `strings.js` with all strings, HTML and CSS)

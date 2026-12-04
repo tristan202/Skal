@@ -1,6 +1,6 @@
 {
   "name": "skal",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Skal – a small SSH client with tabs and an editable server list",
   "author": "Allan",
   "license": "GPL-3.0-or-later",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-search": "^0.15.0",
     "@xterm/addon-unicode11": "^0.8.0",
     "@xterm/xterm": "^5.5.0"
   },

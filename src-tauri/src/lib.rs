@@ -1,12 +1,16 @@
+mod backup;
 mod error;
 mod import;
 mod keys;
 mod local;
+mod log;
+mod pty;
 mod sftp;
 mod ssh;
 mod status;
 mod store;
 mod tray;
+mod wol;
 
 use error::Result;
 use serde_json::Value;
@@ -24,6 +28,8 @@ pub struct AppState {
     pub transfers: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub edits: Mutex<HashMap<PathBuf, sftp::Edit>>,
     pub pool: status::Pool,
+    pub ptys: Mutex<HashMap<String, pty::Pty>>,
+    pub logs: Mutex<HashMap<String, log::Log>>,
     counter: AtomicU64,
 }
 
@@ -77,6 +83,8 @@ fn hosts_save(input: Value) -> Result<Value> {
         auth_type: if ["password", "key", "agent"].contains(&auth.as_str()) { auth } else { "password".into() },
         key_path: s("keyPath"),
         color: input["color"].as_str().unwrap_or("").to_string(),
+        notes: input["notes"].as_str().unwrap_or("").trim_end().to_string(),
+        mac: s("mac"),
         password: secret("password", "clearPassword", &prev.password),
         passphrase: secret("passphrase", "clearPassphrase", &prev.passphrase),
     };
@@ -139,6 +147,13 @@ pub fn run() {
             store::snippets_get,
             store::snippets_set,
             tray::tray_set,
+            backup::backup_export,
+            backup::backup_import,
+            log::log_start,
+            log::log_stop,
+            pty::local_shells,
+            pty::local_start,
+            wol::wol_send,
             ssh::hostkey_answer,
             ssh::ssh_connect,
             ssh::ssh_write,

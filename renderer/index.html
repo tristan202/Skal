@@ -28,6 +28,7 @@
         <button id="sidebar-toggle" class="icon-btn" data-i18n-title="sidebar.toggle"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
         <button class="tab tab-home active" data-id="home" data-i18n="tab.hosts" data-i18n-title="tab.hostsTitle"></button>
         <div id="tabs"></div>
+        <button id="local-btn" class="icon-btn" data-i18n-title="local.title"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4 6l2 2-2 2M8 10.5h3"/></svg></button>
         <button id="snip-btn" class="icon-btn" hidden data-i18n-title="snip.title"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9.2 3 6.8 13"/></svg></button>
         <div id="view-switch" class="view-switch" hidden data-i18n-title="view.title"><button data-view="terminal" data-i18n="view.terminal"></button><button data-view="files" data-i18n="view.files"></button></div>
       </div>
@@ -74,6 +75,9 @@
         </div>
         <p class="hint" id="encrypt-hint" hidden data-i18n="hint.noKeyring"></p>
 
+        <label><span data-i18n="field.notes"></span><textarea name="notes" rows="3" data-i18n-ph="ph.notes"></textarea></label>
+        <label><span data-i18n="field.mac"></span><input name="mac" placeholder="AA:BB:CC:DD:EE:FF" spellcheck="false" /></label>
+
         <div class="field-label" data-i18n="field.color"></div>
         <div id="swatches" class="swatches"></div>
         <input type="hidden" name="color" />
@@ -114,6 +118,7 @@
   <script src="vendor/xterm.js"></script>
   <script src="vendor/addon-fit.js"></script>
   <script src="vendor/addon-unicode11.js"></script>
+  <script src="vendor/addon-search.js"></script>
   <script src="commander.js"></script>
   <script src="renderer.js"></script>
 </body>
