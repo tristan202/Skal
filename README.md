@@ -30,6 +30,7 @@ The build also signs the update files that the app's auto-updater downloads, so 
 - Local terminal (Ctrl+Shift+T, or the terminal button in the tab bar): PowerShell, PowerShell 7, Command Prompt or WSL in a tab next to your SSH sessions.
 - Find in the terminal output (Ctrl+Shift+G, or right-click the tab): Enter and Shift+Enter jump between matches.
 - Log a session to a text file (right-click the tab → **Log session to file …**). Colour codes are removed. The tab shows a red dot while it logs.
+- Light or dark theme (gear button → **Light theme**), with the same colours as Torrentry. The terminal's default "Skal" colour theme follows it.
 - Terminal settings (gear button → **Terminal …**): font, font size, colour theme and how many lines you can scroll back. Ctrl + plus/minus changes the font size, Ctrl+0 resets it.
 - Log in with a password, private key or SSH agent (Pageant or the Windows OpenSSH agent). Keys can be OpenSSH, PEM, PKCS#8 or PuTTY .ppk (v2 and v3). If a passphrase is missing, you'll be prompted.
 - Passwords are encrypted with Windows' DPAPI, tied to your user account. Passwords saved by the old Electron version are converted automatically.

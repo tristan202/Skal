@@ -1,4 +1,4 @@
-/* global Terminal, FitAddon, Unicode11Addon, SearchAddon, Commander, I18N, api */
+/* global Terminal, FitAddon, Unicode11Addon, SearchAddon, Commander, I18N, Theme, api */
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -53,7 +53,9 @@ const FONT = '"Cascadia Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, mon
 function termOptions() {
   const p = state.term;
   return {
-    fontSize: p.fontSize, scrollback: p.scrollback, theme: THEMES[p.theme] || THEMES.skal,
+    fontSize: p.fontSize, scrollback: p.scrollback,
+    // "Skal" følger appens tema; de andre er faste
+    theme: (p.theme === 'skal' || !THEMES[p.theme]) && Theme.get() === 'light' ? THEMES.light : THEMES[p.theme] || THEMES.skal,
     fontFamily: p.fontFamily ? `"${p.fontFamily.replace(/"/g, '')}", ${FONT}` : FONT,
   };
 }
@@ -1087,6 +1089,7 @@ function settingsMenu() {
   ]);
   show([
     { label: ` ${tr('lang.label')}: ${I18N.LANGS[I18N.lang]} ›`, run: langs },
+    { label: `${Theme.get() === 'light' ? '✓ ' : ' '}${tr('set.light')}`, run: () => { Theme.set(Theme.get() === 'light' ? 'dark' : 'light'); applyTerm(); } },
     { label: ` ${tr('set.terminal')}`, run: termSettings }, '-',
     toggle('minTray', 'set.minTray'), toggle('closeTray', 'set.closeTray'), toggle('single', 'set.single'),
     toggle('autoReconnect', 'set.autoReconnect'), toggle('restore', 'set.restore'), '-',
@@ -1147,6 +1150,7 @@ async function importBackup() {
       if (k.startsWith('skal.') && k !== 'skal.session' && typeof v === 'string') localStorage.setItem(k, v);
     }
     loadPrefs();
+    Theme.reload();
     await loadHosts();
     state.snippets = await api.snippetsGet().catch(() => []);
     setSidebar(localStorage.getItem('skal.sidebarHidden') === '1');
