@@ -115,7 +115,7 @@
     locale: async () => navigator.language,
     listHosts: () => call('hosts_list'),
     saveHost: (h) => call('hosts_save', { input: h }),
-    duplicateHost: (id) => call('hosts_duplicate', { id }),
+    duplicateHost: (id) => call('hosts_duplicate', { id, suffix: tr('dup.suffix') }),
     deleteHost: (id) => call('hosts_delete', { id }),
     pickKey: () => T.dialog.open({ title: tr('dlg.pickKey'), defaultPath: home ? `${home}\\.ssh` : undefined }),
     clipRead: () => T.clipboardManager.readText().catch(() => ''),
@@ -131,6 +131,9 @@
     disconnect: (id) => { invoke('ssh_disconnect', { id }); },
     onData: (fn) => { dataFn = fn; },
     onClosed: (fn) => on('ssh-closed', (p) => fn(p.id, p.msg, p.exited)),
+    // Serveren stiller spørgsmål ved login (fx engangskode): svar med en liste eller null
+    onAuthAsk: (fn) => on('auth-ask', fn),
+    authAnswer: (id, answers) => invoke('auth_answer', { id, answers }),
 
     // Filoverførsel
     sftp: {

@@ -49,7 +49,8 @@
           "Danish"
         ],
         "displayLanguageSelector": false
-      }
+      },
+      "signCommand": "node ../scripts/sign.mjs %1"
     },
     "createUpdaterArtifacts": true
   },

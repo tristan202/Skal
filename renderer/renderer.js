@@ -47,7 +47,7 @@ const THEMES = {
   skal: ANSI('#171a26', '#dfe3ee', '#5b8def', ['#1d2131', '#e5534b', '#57c27a', '#e0b44a', '#5b8def', '#b382f0', '#3ec3c9', '#c9cfdd', '#5a6280', '#ff7b72', '#7ee39b', '#f2cc60', '#82a9ff', '#d2a8ff', '#76e3ea', '#ffffff']),
   classic: ANSI('#000000', '#cccccc', '#cccccc', ['#000000', '#cd0000', '#00cd00', '#cdcd00', '#1e6fe8', '#cd00cd', '#00cdcd', '#e5e5e5', '#7f7f7f', '#ff0000', '#00ff00', '#ffff00', '#5c9cff', '#ff00ff', '#00ffff', '#ffffff']),
   solarized: ANSI('#002b36', '#93a1a1', '#93a1a1', ['#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5', '#586e75', '#cb4b16', '#93a1a1', '#839496', '#6c71c4', '#d33682', '#2aa198', '#fdf6e3']),
-  light: ANSI('#fbfbfd', '#2a2f3a', '#3a6fd8', ['#2a2f3a', '#c4302b', '#2e8b46', '#a87400', '#3a6fd8', '#8a4fc7', '#16838a', '#d8dce5', '#6b7280', '#e0453f', '#38a258', '#c08a00', '#5585ea', '#a066dd', '#1e9aa2', '#ffffff']),
+  light: ANSI('#fbfbfd', '#2a2f3a', '#3a6fd8', ['#2a2f3a', '#c4302b', '#2e8b46', '#a87400', '#3a6fd8', '#8a4fc7', '#16838a', '#8b91a3', '#6b7280', '#e0453f', '#38a258', '#c08a00', '#5585ea', '#a066dd', '#1e9aa2', '#5d6480']),
 };
 const FONT = '"Cascadia Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace';
 function termOptions() {
@@ -346,16 +346,27 @@ function renderTabs() {
 let restored = false; // gem først, når de gamle faner er åbnet igen
 function saveOpenTabs() {
   if (!restored) return;
-  const list = state.tabs.map((t) => (t.local ? { local: t.local } : t.hostId ? { hostId: t.hostId } : null)).filter(Boolean);
+  // Faner til gemte hosts og lokale terminaler; pair = plads i listen for fanen, den deler skærm med
+  const kept = state.tabs.filter((t) => t.local || t.hostId);
+  const list = kept.map((t, i) => {
+    const pair = kept.findIndex((x) => x.id === t.partner);
+    return { ...(t.local ? { local: t.local } : { hostId: t.hostId }), ...(t.view === 'files' ? { view: 'files' } : {}), ...(pair >= 0 && pair < i ? { pair } : {}) };
+  });
   localStorage.setItem('skal.session', JSON.stringify(list));
 }
 async function restoreTabs() {
   let list = [];
   try { list = JSON.parse(localStorage.getItem('skal.session') || '[]'); } catch { /* ingen */ }
   if (state.restore) {
+    const opened = []; // nye fane-id'er pr. plads i listen (null hvis den ikke kunne åbnes)
     for (const s of list) {
       const h = s.hostId && state.hosts.find((x) => x.id === s.hostId);
-      if (s.local) openLocal(s.local); else if (h) await openSession(h);
+      const n = state.tabs.length;
+      const splitWith = opened[s.pair] || undefined;
+      if (s.local) openLocal(s.local, { splitWith }); else if (h) await openSession(h, { splitWith });
+      const t = state.tabs.length > n ? state.tabs[state.tabs.length - 1] : null;
+      if (t && s.view === 'files' && !t.local) t.wantView = 'files'; // når forbindelsen er oppe
+      opened.push(t?.id || null);
     }
   }
   restored = true;
@@ -488,13 +499,17 @@ async function connect(tab) {
   try {
     const size = { sessionId: tab.id, cols: tab.term.cols, rows: tab.term.rows };
     if (tab.local) await api.localStart({ ...size, shell: tab.local });
-    else await api.connect({ ...size, hostId: tab.hostId, adhoc: tab.adhoc, password: tab.password, passphrase: tab.passphrase });
+    const fwd = tab.local ? [] : await api.connect({ ...size, hostId: tab.hostId, adhoc: tab.adhoc, password: tab.password, passphrase: tab.passphrase });
     if (!getTab(tab.id)) return api.disconnect(tab.id); // fanen blev lukket imens
     tab.status = 'connected';
     tab.retries = 0;
     fitTab(tab);
     api.resize(tab.id, tab.term.cols, tab.term.rows);
     tab.cmd.onConnected();
+    for (const f of fwd || []) {
+      tab.term.write(f.ok ? `\x1b[90m⇄ ${f.spec}\x1b[0m\r\n` : `\x1b[33m⚠ ${tr('fwd.failed', { spec: f.spec, err: f.err === 'invalid' ? tr('fwd.invalid') : f.err })}\x1b[0m\r\n`);
+    }
+    if (tab.wantView) { setView(tab, tab.wantView); tab.wantView = null; }
     if (tab.run) { api.write(tab.id, tab.run + '\r'); tab.run = null; }
   } catch (e) {
     if (!getTab(tab.id)) return;
@@ -572,9 +587,9 @@ function scheduleReconnect(t) {
 }
 
 // ---------- Lokal terminal ----------
-function openLocal(shell) {
+function openLocal(shell, opts = {}) {
   const s = state.shells.find((x) => x.id === shell) || state.shells[0] || { id: 'powershell', name: 'PowerShell' };
-  openSession({ name: s.name, host: '', username: '', port: 22, authType: 'local', local: s.id }, { adhoc: true });
+  openSession({ name: s.name, host: '', username: '', port: 22, authType: 'local', local: s.id }, { ...opts, adhoc: true });
 }
 function localMenu() {
   const r = $('#local-btn').getBoundingClientRect();
@@ -604,7 +619,7 @@ function openFind(t) {
     });
     input.oninput = () => go(1, true);
     input.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+      if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); e.stopPropagation(); go(e.shiftKey ? -1 : 1); }
       if (e.key === 'Escape') { e.stopPropagation(); closeFind(t); }
     };
     bar.onclick = (e) => {
@@ -612,6 +627,7 @@ function openFind(t) {
       const d = e.target.closest('[data-d]'); if (d) go(Number(d.dataset.d));
     };
     t.findBar = bar;
+    t.findGo = go;
   }
   const input = t.findBar.querySelector('input');
   input.placeholder = tr('find.ph');
@@ -673,6 +689,11 @@ function handleShortcut(e) {
   const t = getTab(state.active);
   if (ctrl && e.key === 'Tab') { cycleTab(e.shiftKey ? -1 : 1); return true; }
   // Skriftstørrelse: Ctrl + plus/minus, Ctrl+0 nulstiller
+  // F3 / Shift+F3: søg igen, når søgefeltet er åbent (ellers går F3 til terminalen, fx mc)
+  if (e.key === 'F3' && t?.findBar && !t.findBar.hidden && t.findBar.querySelector('input').value) {
+    t.findGo(e.shiftKey ? -1 : 1);
+    return true;
+  }
   if (ctrl && !e.shiftKey && !e.altKey && t) {
     const d = { '+': 1, '=': 1, '-': -1, '0': 0 }[e.key];
     if (d !== undefined) { zoomTerm(d); return true; }
@@ -717,7 +738,10 @@ function openEditor(host) {
   f.reset();
   const isNew = !host.id;
   editorTexts();
-  for (const k of ['name', 'group', 'host', 'username', 'keyPath', 'notes', 'mac']) f.elements[k].value = host[k] || '';
+  // Jump host: alle andre hosts end denne
+  $('#jump-select').innerHTML = `<option value="">${esc(tr('jump.none'))}</option>` + state.hosts.filter((h) => h.id !== host.id)
+    .sort((a, b) => label(a).localeCompare(label(b), I18N.locale)).map((h) => `<option value="${h.id}">${esc(label(h))} – ${esc(sub(h))}</option>`).join('');
+  for (const k of ['name', 'group', 'host', 'username', 'keyPath', 'notes', 'mac', 'jump', 'forwards']) f.elements[k].value = host[k] || '';
   f.elements.port.value = host.port || 22;
   f.elements.authType.value = host.authType || 'password';
   f.elements.color.value = host.color || '';
@@ -1284,6 +1308,13 @@ function bindUI() {
   await loadHosts();
   state.snippets = await api.snippetsGet().catch(() => []);
   api.onData((id, data) => getTab(id)?.term.write(data));
+  // Serverens egne login-spørgsmål, fx en engangskode (2FA). Adgangskoden svares der automatisk på.
+  api.onAuthAsk(async ({ id, name, instructions, prompts }) => {
+    const ask = prompts.filter((p) => !p.auto);
+    const body = ask.map((p, i) => `<label class="field">${esc(p.prompt.trim())}<input name="a${i}" type="${p.echo ? 'text' : 'password'}" autocomplete="one-time-code" /></label>`).join('');
+    const f = await dialog({ title: name.trim() || tr('auth.title'), sub: instructions.trim(), body, ok: tr('btn.connect') });
+    api.authAnswer(id, f ? ask.map((_, i) => f.elements[`a${i}`].value) : null);
+  });
   api.onClosed((id, msg, exited) => {
     const t = getTab(id);
     if (!t || t.status !== 'connected') return;

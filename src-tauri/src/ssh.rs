@@ -7,6 +7,7 @@ use russh::keys::{agent::client::AgentClient, HashAlg, PrivateKey, PrivateKeyWit
 use russh::{ChannelMsg, Disconnect};
 use russh_sftp::client::SftpSession;
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,12 +24,16 @@ pub struct Session {
     pub gen: u64,
     // Én delt SFTP-kanal pr. session til at liste, omdøbe osv.
     pub sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
+    _fwd: crate::fwd::Tasks,
 }
 
 pub enum Input {
     Data(String),
     Resize(u32, u32),
 }
+
+// Remote port forwarding: port på serveren -> (host, port) set fra denne pc
+pub type Remap = Arc<Mutex<HashMap<u32, (String, u16)>>>;
 
 pub struct Client {
     app: AppHandle,
@@ -37,10 +42,33 @@ pub struct Client {
     interactive: bool,
     problem: Arc<Mutex<Option<&'static str>>>,
     last_error: Arc<Mutex<String>>,
+    remote: Remap,
+    // Forbindelsen til jump hosten skal leve lige så længe som denne
+    _jump: Option<Arc<Conn>>,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        let Some((host, port)) = self.remote.lock().unwrap().get(&connected_port).cloned() else { return Ok(()) };
+        tokio::spawn(async move {
+            let Ok(mut tcp) = tokio::net::TcpStream::connect((host.as_str(), port)).await else { return };
+            reply.accept().await;
+            let mut s = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut s).await;
+        });
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> std::result::Result<bool, Self::Error> {
         let data = match k {
@@ -156,11 +184,17 @@ fn is_encrypted(text: &str) -> bool {
 }
 
 // ---------- Forbindelse ----------
+#[derive(Default)]
 pub struct Opts {
     pub password: Option<String>,
     pub passphrase: Option<String>,
     pub interactive: bool,
+    pub remote: Remap,
+    pub depth: u8, // jump host-kæder; beskytter mod en host der (indirekte) hopper via sig selv
 }
+
+trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 pub async fn open(app: &AppHandle, h: &Host, o: Opts) -> Result<(Conn, Arc<Mutex<String>>)> {
     let pw = o.password.and_then(nonempty).unwrap_or_else(|| store::dec(&h.password));
@@ -171,12 +205,32 @@ pub async fn open(app: &AppHandle, h: &Host, o: Opts) -> Result<(Conn, Arc<Mutex
 
     let limit = Duration::from_secs(if o.interactive { 20 } else { 10 });
     let timeout = || Error::key("m.timeout").code("ETIMEDOUT");
-    let addrs: Vec<_> = tokio::net::lookup_host((h.host.as_str(), h.port()))
-        .await
-        .map_err(|_| Error::key("m.unknownHost").code("ENOTFOUND"))?
-        .collect();
-    let tcp = tokio::time::timeout(limit, tokio::net::TcpStream::connect(&addrs[..])).await.map_err(|_| timeout())??;
-    let _ = tcp.set_nodelay(true);
+    let (stream, jump): (Box<dyn Io>, Option<Arc<Conn>>) = if h.jump.is_empty() {
+        let addrs: Vec<_> = tokio::net::lookup_host((h.host.as_str(), h.port()))
+            .await
+            .map_err(|_| Error::key("m.unknownHost").code("ENOTFOUND"))?
+            .collect();
+        let tcp = tokio::time::timeout(limit, tokio::net::TcpStream::connect(&addrs[..])).await.map_err(|_| timeout())??;
+        let _ = tcp.set_nodelay(true);
+        (Box::new(tcp), None)
+    } else {
+        // Via jump host (ProxyJump): en direct-tcpip-kanal gennem den anden forbindelse
+        if o.depth >= 4 {
+            return Err(Error::key("err.jumpLoop"));
+        }
+        let jh = store::find_host(&h.jump).ok_or_else(|| Error::key("err.jumpGone"))?;
+        let jo = Opts { interactive: o.interactive, depth: o.depth + 1, ..Default::default() };
+        // Fejlkoder som NEED_PASSPHRASE gælder jump hosten, ikke denne – fjernes, så UI'et ikke spørger forkert
+        let jconn = Box::pin(open(app, &jh, jo)).await.map_err(|mut e| {
+            e.code = None;
+            e
+        })?.0;
+        let ch = tokio::time::timeout(limit, jconn.channel_open_direct_tcpip(h.host.clone(), h.port() as u32, "127.0.0.1", 0))
+            .await
+            .map_err(|_| timeout())?
+            .map_err(|_| Error::key("err.jumpChannel").param("host", format!("{}:{}", h.host, h.port())))?;
+        (Box::new(ch.into_stream()), Some(Arc::new(jconn)))
+    };
 
     let problem = Arc::new(Mutex::new(None));
     let last_error = Arc::new(Mutex::new(String::new()));
@@ -187,13 +241,15 @@ pub async fn open(app: &AppHandle, h: &Host, o: Opts) -> Result<(Conn, Arc<Mutex
         interactive: o.interactive,
         problem: problem.clone(),
         last_error: last_error.clone(),
+        remote: o.remote,
+        _jump: jump,
     };
     let cfg = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(15)),
         nodelay: true,
         ..Default::default()
     });
-    let fut = client::connect_stream(cfg, tcp, handler);
+    let fut = client::connect_stream(cfg, stream, handler);
     // Interaktivt venter vi på brugerens svar i host key-dialogen, så ingen tidsgrænse her
     let res = if o.interactive { fut.await } else { tokio::time::timeout(limit, fut).await.map_err(|_| timeout())? };
     let mut conn = match res {
@@ -209,15 +265,16 @@ pub async fn open(app: &AppHandle, h: &Host, o: Opts) -> Result<(Conn, Arc<Mutex
     };
 
     let user = h.username.as_str();
+    let ask = o.interactive.then_some(app);
+    // Efter nøgle/agent prøves adgangskode og keyboard-interactive (fx engangskode/2FA)
     let ok = match (h.auth_type.as_str(), key) {
         ("key", Some(k)) => {
             let hash = conn.best_supported_rsa_hash().await?.flatten();
             let ok = conn.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(k), hash)).await?.success();
-            // Reserve, hvis serveren også vil have adgangskode
-            ok || (!pw.is_empty() && password_auth(&mut conn, user, &pw).await?)
+            ok || password_auth(&mut conn, user, &pw, ask).await?
         }
-        ("agent", _) => agent_auth(&mut conn, user).await?,
-        _ => password_auth(&mut conn, user, &pw).await?,
+        ("agent", _) => agent_auth(&mut conn, user).await? || password_auth(&mut conn, user, &pw, ask).await?,
+        _ => password_auth(&mut conn, user, &pw, ask).await?,
     };
     if !ok {
         return Err(Error::key("m.authFailed").code("AUTH"));
@@ -225,23 +282,61 @@ pub async fn open(app: &AppHandle, h: &Host, o: Opts) -> Result<(Conn, Arc<Mutex
     Ok((conn, last_error))
 }
 
-async fn password_auth(conn: &mut Conn, user: &str, pw: &str) -> Result<bool> {
+// Ligner spørgsmålet en adgangskode (og ikke fx en engangskode)?
+fn is_password_prompt(p: &str) -> bool {
+    let p = p.to_lowercase();
+    ["password", "passwort", "adgangskode", "lösenord", "mot de passe", "contraseña"].iter().any(|w| p.contains(w))
+}
+
+async fn password_auth(conn: &mut Conn, user: &str, pw: &str, ask: Option<&AppHandle>) -> Result<bool> {
     use client::KeyboardInteractiveAuthResponse as K;
-    if conn.authenticate_password(user, pw).await?.success() {
+    if !pw.is_empty() && conn.authenticate_password(user, pw).await?.success() {
         return Ok(true);
     }
-    // Nogle servere vil kun have keyboard-interactive: svar adgangskoden på alle spørgsmål
+    // Keyboard-interactive: den gemte adgangskode svarer på adgangskode-spørgsmålet (én gang);
+    // andre spørgsmål (fx "Verification code:") stilles til brugeren
     let mut r = conn.authenticate_keyboard_interactive_start(user, None).await?;
-    for _ in 0..5 {
-        match r {
+    let mut pw_used = false;
+    for _ in 0..6 {
+        let (name, instructions, prompts) = match r {
             K::Success => return Ok(true),
             K::Failure { .. } => return Ok(false),
-            K::InfoRequest { prompts, .. } => {
-                r = conn.authenticate_keyboard_interactive_respond(vec![pw.to_string(); prompts.len()]).await?;
+            K::InfoRequest { name, instructions, prompts } => (name, instructions, prompts),
+        };
+        let auto = |p: &client::Prompt| !p.echo && is_password_prompt(&p.prompt) && !pw.is_empty() && !pw_used;
+        let answers: Vec<String> = match ask {
+            Some(app) if !prompts.iter().all(auto) => {
+                let list: Vec<_> = prompts.iter().map(|p| json!({ "prompt": p.prompt, "echo": p.echo, "auto": auto(p) })).collect();
+                let Some(mut user_answers) = ask_user(app, &name, &instructions, list).await else {
+                    return Err(Error::key("err.cancelled"));
+                };
+                prompts.iter().map(|p| if auto(p) { pw.to_string() } else { user_answers.remove(0) }).collect()
             }
-        }
+            // Baggrundsforbindelser spørger aldrig
+            _ => vec![pw.to_string(); prompts.len()],
+        };
+        pw_used |= prompts.iter().any(|p| !p.echo && is_password_prompt(&p.prompt));
+        r = conn.authenticate_keyboard_interactive_respond(answers).await?;
     }
     Ok(false)
+}
+
+// Brugerfladen viser spørgsmålene og svarer med auth_answer (kun dem uden "auto")
+async fn ask_user(app: &AppHandle, name: &str, instructions: &str, prompts: Vec<serde_json::Value>) -> Option<Vec<String>> {
+    let n = prompts.iter().filter(|p| p["auto"] != true).count();
+    let st = app.state::<AppState>();
+    let id = st.next_id();
+    let (tx, rx) = oneshot::channel();
+    st.auth_waiters.lock().unwrap().insert(id, tx);
+    let _ = app.emit("auth-ask", json!({ "id": id, "name": name, "instructions": instructions, "prompts": prompts }));
+    rx.await.ok().flatten().filter(|a| a.len() == n)
+}
+
+#[tauri::command]
+pub fn auth_answer(state: tauri::State<'_, AppState>, id: u64, answers: Option<Vec<String>>) {
+    if let Some(tx) = state.auth_waiters.lock().unwrap().remove(&id) {
+        let _ = tx.send(answers);
+    }
 }
 
 async fn try_agent<S>(conn: &mut Conn, user: &str, mut agent: AgentClient<S>) -> Result<bool>
@@ -360,10 +455,14 @@ pub async fn ssh_connect(
     password: Option<String>,
     passphrase: Option<String>,
     on_data: Channel<String>,
-) -> Result<bool> {
+) -> Result<Vec<serde_json::Value>> {
     let h = host_for(&host_id, adhoc)?;
     disconnect(&app, &session_id);
-    let (conn, last_error) = open(&app, &h, Opts { password, passphrase, interactive: true }).await?;
+    let remote = Remap::default();
+    let o = Opts { password, passphrase, interactive: true, remote: remote.clone(), ..Default::default() };
+    let (conn, last_error) = open(&app, &h, o).await?;
+    let conn = Arc::new(conn);
+    let (fwd, fwd_status) = crate::fwd::start(&conn, &remote, &h.forwards).await;
 
     let ch = conn.channel_open_session().await?;
     // Bed serveren om UTF-8-tegnsæt. Uden det tæller zsh/bash fx "⬡" som 3 tegn
@@ -377,7 +476,7 @@ pub async fn ssh_connect(
     let (tx, mut rx) = mpsc::unbounded_channel();
     let st = app.state::<AppState>();
     let gen = st.next_id();
-    let sess = Arc::new(Session { conn: Arc::new(conn), tx, host_id, gen, sftp: Default::default() });
+    let sess = Arc::new(Session { conn, tx, host_id, gen, sftp: Default::default(), _fwd: fwd });
     st.sessions.lock().unwrap().insert(session_id.clone(), sess.clone());
 
     // Skriv tastetryk og størrelsesændringer i den rækkefølge, de kom
@@ -434,7 +533,7 @@ pub async fn ssh_connect(
             let _ = app.emit("ssh-closed", json!({ "id": session_id, "msg": msg, "exited": exited.load(Ordering::Relaxed) }));
         }
     });
-    Ok(true)
+    Ok(fwd_status)
 }
 
 // Synkrone kommandoer køres i rækkefølge på hovedtråden, så tastetryk ikke bytter plads
@@ -477,6 +576,14 @@ fn disconnect(app: &AppHandle, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_prompts() {
+        assert!(is_password_prompt("Password: "));
+        assert!(is_password_prompt("root@pi's password:"));
+        assert!(!is_password_prompt("Verification code: "));
+        assert!(!is_password_prompt("One-time passcode:"));
+    }
 
     #[test]
     fn utf8_split_across_packets() {

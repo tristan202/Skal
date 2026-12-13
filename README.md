@@ -22,17 +22,21 @@ npm run dist
 
 The build also signs the update files that the app's auto-updater downloads, so it needs the private signing key: set `TAURI_SIGNING_PRIVATE_KEY` to the key file (or its contents) before building. Without the key, build with `npm run tauri -- build --config "{\"bundle\":{\"createUpdaterArtifacts\":false}}"`. The public key is in `src-tauri/tauri.conf.json`; a release needs the installer, its `.sig` file and a `latest.json` uploaded to GitHub.
 
+To sign `Skal.exe` and the installer with a code-signing certificate (so Windows SmartScreen doesn't warn about an unknown publisher), set `SKAL_SIGN_CMD` to the signing command with `%1` where the file goes, for example `signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a "%1"`. Without it the build skips signing. See `scripts/sign.mjs`.
+
 ## Features
 
 - Server list with groups, search, colors and notes. Create, edit, duplicate and delete servers from the panel on the right or by right-clicking. Double-click to connect.
 - Multiple sessions in tabs, including several to the same server (Ctrl+Shift+D). Typing `exit` closes the tab. If the connection drops, Skal reconnects by itself (after 2, 5, 10, 30 and then every 60 seconds), or press Enter to reconnect right away. It doesn't retry after a login or host key error.
-- Tabs that were open when Skal closed are opened again at the next start.
+- Tabs that were open when Skal closed are opened again at the next start, including split screen and the file view.
+- Jump host (ProxyJump): in the editor, choose another server to connect through, e.g. a bastion. Jump hosts can be chained. `ProxyJump` in `~/.ssh/config` is imported.
+- Port forwarding per server, one per line in the editor: `L 8080:localhost:80` (a local port to the server), `R 9000:localhost:3000` (a server port to this PC) and `D 1080` (a SOCKS5 proxy). They start when you open a terminal to the server and stop when it closes; the terminal shows which ones are running. Local ports only listen on 127.0.0.1.
 - Local terminal (Ctrl+Shift+T, or the terminal button in the tab bar): PowerShell, PowerShell 7, Command Prompt or WSL in a tab next to your SSH sessions.
-- Find in the terminal output (Ctrl+Shift+G, or right-click the tab): Enter and Shift+Enter jump between matches.
+- Find in the terminal output (Ctrl+Shift+G, or right-click the tab): Enter/F3 and Shift+Enter/Shift+F3 jump between matches.
 - Log a session to a text file (right-click the tab → **Log session to file …**). Colour codes are removed. The tab shows a red dot while it logs.
 - Light or dark theme (gear button → **Light theme**), with the same colours as Torrentry. The terminal's default "Skal" colour theme follows it.
 - Terminal settings (gear button → **Terminal …**): font, font size, colour theme and how many lines you can scroll back. Ctrl + plus/minus changes the font size, Ctrl+0 resets it.
-- Log in with a password, private key or SSH agent (Pageant or the Windows OpenSSH agent). Keys can be OpenSSH, PEM, PKCS#8 or PuTTY .ppk (v2 and v3). If a passphrase is missing, you'll be prompted.
+- Log in with a password, private key or SSH agent (Pageant or the Windows OpenSSH agent). If the server asks for more, such as a one-time code (2FA), Skal shows its question; the saved password is filled in by itself. Keys can be OpenSSH, PEM, PKCS#8 or PuTTY .ppk (v2 and v3). If a passphrase is missing, you'll be prompted.
 - Passwords are encrypted with Windows' DPAPI, tied to your user account. Passwords saved by the old Electron version are converted automatically.
 - Host key checking with "trust on first use" and a clear warning if a server's key changes.
 - Quick connect: type `user@host` or `user@host:2222` in the search field and press Enter.
@@ -45,7 +49,7 @@ The build also signs the update files that the app's auto-updater downloads, so 
 - Type to several tabs at once (Ctrl+Shift+B, or right-click a tab): useful for updating several servers together. Tabs that receive the input are marked ⇶ with a yellow frame.
 - Quick actions on each server (right-click → **Quick actions**): processes, system log, Docker containers, disk usage, package updates and restart. Each opens a new tab and runs the command there, so `sudo` prompts work as usual. Your snippets are listed there too.
 - Tray icon: minimizing or closing the window hides Skal in the system tray, where sessions and alerts keep running. Click the icon to bring it back; right-click → **Quit** to exit. Both can be turned off with the gear button at the bottom of the sidebar. Only one copy of Skal runs at a time: starting it again brings the running window forward instead (also from the tray). This can be turned off in the gear menu and takes effect at the next start.
-- Wake-on-LAN: give a server its MAC address in the editor, then right-click it → **Wake up**. The packet goes out as a broadcast on the PC's main network.
+- Wake-on-LAN: give a server its MAC address in the editor, then right-click it → **Wake up**. The packet is broadcast on every network adapter on the PC.
 - Backup (gear button → **Export backup …**): servers with their saved passwords, known host keys, snippets and settings in one file, encrypted with a password you choose (AES-256-GCM, PBKDF2). **Import backup …** on another PC merges it in.
 - Automatic updates: Skal checks GitHub for a new version at startup and every 6 hours and asks before installing it. The automatic check can be turned off with the gear button, which also has **Check for updates now**.
 
@@ -128,6 +132,7 @@ All strings live in `renderer/strings.js` with the seven languages side by side.
   - `log.rs`: session logging
   - `backup.rs`: encrypted backup export and import
   - `wol.rs`: Wake-on-LAN
+  - `fwd.rs`: port forwarding and the SOCKS proxy
   - `local.rs`: the local side of the file manager
   - `status.rs`: server status and the online dot
 - `renderer/`: the user interface (`api.js` is the bridge to the backend; `renderer.js`, `commander.js`, `strings.js` with all strings, HTML and CSS)

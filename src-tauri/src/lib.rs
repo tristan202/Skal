@@ -1,5 +1,6 @@
 mod backup;
 mod error;
+mod fwd;
 mod import;
 mod keys;
 mod local;
@@ -25,6 +26,7 @@ use tauri::Manager;
 pub struct AppState {
     pub sessions: Mutex<HashMap<String, Arc<ssh::Session>>>,
     pub hostkey_waiters: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<bool>>>,
+    pub auth_waiters: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Option<Vec<String>>>>>,
     pub transfers: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub edits: Mutex<HashMap<PathBuf, sftp::Edit>>,
     pub pool: status::Pool,
@@ -85,6 +87,8 @@ fn hosts_save(input: Value) -> Result<Value> {
         color: input["color"].as_str().unwrap_or("").to_string(),
         notes: input["notes"].as_str().unwrap_or("").trim_end().to_string(),
         mac: s("mac"),
+        jump: s("jump"),
+        forwards: input["forwards"].as_str().unwrap_or("").trim_end().to_string(),
         password: secret("password", "clearPassword", &prev.password),
         passphrase: secret("passphrase", "clearPassphrase", &prev.passphrase),
     };
@@ -97,12 +101,12 @@ fn hosts_save(input: Value) -> Result<Value> {
 }
 
 #[tauri::command]
-fn hosts_duplicate(id: String) -> Result<Option<Value>> {
+fn hosts_duplicate(id: String, suffix: String) -> Result<Option<Value>> {
     let mut hosts = store::read_hosts();
     let Some(src) = hosts.iter().find(|h| h.id == id) else { return Ok(None) };
     let mut copy = src.clone();
     copy.id = uuid::Uuid::new_v4().to_string();
-    copy.name = format!("{} (kopi)", if src.name.is_empty() { &src.host } else { &src.name });
+    copy.name = format!("{} ({suffix})", if src.name.is_empty() { &src.host } else { &src.name });
     hosts.push(copy.clone());
     store::write_hosts(&hosts)?;
     Ok(Some(copy.sanitized()))
@@ -161,6 +165,7 @@ pub fn run() {
             pty::local_start,
             wol::wol_send,
             ssh::hostkey_answer,
+            ssh::auth_answer,
             ssh::ssh_connect,
             ssh::ssh_write,
             ssh::ssh_resize,

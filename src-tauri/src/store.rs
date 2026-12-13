@@ -55,6 +55,8 @@ pub struct Host {
     pub color: String,
     pub notes: String,
     pub mac: String,
+    pub jump: String,     // id på en anden host (ProxyJump)
+    pub forwards: String, // port forwarding, én pr. linje – se fwd.rs
     pub password: String,
     pub passphrase: String,
 }

@@ -369,3 +369,4 @@ label.check { flex-direction: row !important; align-items: center; gap: 8px !imp
 .term-search .count { color: var(--muted); font-size: 12px; min-width: 44px; text-align: center; }
 .term-search .icon-btn { padding: 3px 7px; }
 .dlg-body select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; outline: none; }
+#host-form textarea.mono { font-family: var(--mono); font-size: 12.5px; }

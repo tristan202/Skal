@@ -70,7 +70,7 @@ pub async fn key_setup(app: AppHandle, host_id: String, password: Option<String>
         return Err(Error::key("key.noPub"));
     }
 
-    let (conn, _) = ssh::open(&app, &h, Opts { password, passphrase: None, interactive: true }).await?;
+    let (conn, _) = ssh::open(&app, &h, Opts { password, interactive: true, ..Default::default() }).await?;
     let out = ssh::exec(&conn, &install_script(&pubkey)).await;
     let _ = conn.disconnect(Disconnect::ByApplication, "", "en").await;
     let out = out?;
@@ -81,7 +81,7 @@ pub async fn key_setup(app: AppHandle, host_id: String, password: Option<String>
     // Prøv nøglen alene (uden adgangskode som reserve), før hosten skiftes over
     let key_path = path.to_string_lossy().into_owned();
     let test = store::Host { auth_type: "key".into(), key_path: key_path.clone(), password: String::new(), passphrase: String::new(), ..h.clone() };
-    match ssh::open(&app, &test, Opts { password: None, passphrase: None, interactive: false }).await {
+    match ssh::open(&app, &test, Opts::default()).await {
         Ok((c, _)) => {
             let _ = c.disconnect(Disconnect::ByApplication, "", "en").await;
         }

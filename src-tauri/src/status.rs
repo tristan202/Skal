@@ -93,7 +93,7 @@ async fn get_conn(app: &AppHandle, h: &Host) -> Result<Arc<Conn>> {
             }
         }
     }
-    match ssh::open(app, h, Opts { password: None, passphrase: None, interactive: false }).await {
+    match ssh::open(app, h, Opts::default()).await {
         Ok((c, _)) => {
             let c = Arc::new(c);
             let e = Entry { conn: Some(c.clone()), sig, last_used: Instant::now(), failed: None };

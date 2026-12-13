@@ -34,7 +34,7 @@ pub fn parse_ssh_config(text: &str) -> Vec<Host> {
                 }
             }
             "match" => cur.clear(),
-            "hostname" | "user" | "port" | "identityfile" => {
+            "hostname" | "user" | "port" | "identityfile" | "proxyjump" => {
                 for &i in &cur {
                     if seen[i].contains(&k) {
                         continue;
@@ -45,6 +45,14 @@ pub fn parse_ssh_config(text: &str) -> Vec<Host> {
                         "hostname" => h.host = v.clone(),
                         "user" => h.username = v.clone(),
                         "port" => h.port = v.parse().unwrap_or(22),
+                        // Navnet på jump hosten; hosts_import gør det til et id.
+                        // shortcut: i en kæde (a,b) bruges kun sidste hop; a skal så være b's egen jump host
+                        "proxyjump" => {
+                            let last = v.rsplit(',').next().unwrap_or("").trim();
+                            let alias = last.rsplit('@').next().unwrap_or("");
+                            let alias = alias.split(':').next().unwrap_or("");
+                            h.jump = if alias.eq_ignore_ascii_case("none") { String::new() } else { alias.to_string() };
+                        }
                         _ => {
                             h.key_path = v.clone();
                             h.auth_type = "key".into();
@@ -166,6 +174,7 @@ pub fn hosts_import_scan() -> Vec<Value> {
 pub fn hosts_import(items: Vec<Host>) -> Result<usize> {
     let mut hosts = store::read_hosts();
     let n = items.len();
+    let first_new = hosts.len();
     for mut h in items {
         h.id = uuid::Uuid::new_v4().to_string();
         h.password.clear();
@@ -174,6 +183,15 @@ pub fn hosts_import(items: Vec<Host>) -> Result<usize> {
             h.auth_type = "password".into();
         }
         hosts.push(h);
+    }
+    // ProxyJump-navne -> id på den host med det navn (nyimporteret eller eksisterende)
+    for i in first_new..hosts.len() {
+        if hosts[i].jump.is_empty() {
+            continue;
+        }
+        let alias = &hosts[i].jump;
+        let found = hosts.iter().rev().find(|x| x.name.eq_ignore_ascii_case(alias) || x.host.eq_ignore_ascii_case(alias));
+        hosts[i].jump = found.map(|x| x.id.clone()).filter(|id| *id != hosts[i].id).unwrap_or_default();
     }
     store::write_hosts(&hosts)?;
     Ok(n)
@@ -192,6 +210,8 @@ mod tests {
         assert_eq!((h[0].auth_type.as_str(), h[0].key_path.as_str()), ("key", "~/.ssh/id_web"));
         assert_eq!(h[1].host, "10.0.0.5");
         assert_eq!((h[2].host.as_str(), h[2].username.as_str(), h[2].auth_type.as_str()), ("pi", "pi", "password"));
+        let j = parse_ssh_config("Host inner\n  ProxyJump admin@bastion:2222\nHost chain\n  ProxyJump a,b\nHost no\n  ProxyJump none\n");
+        assert_eq!((j[0].jump.as_str(), j[1].jump.as_str(), j[2].jump.as_str()), ("bastion", "b", ""));
     }
 
     #[test]
